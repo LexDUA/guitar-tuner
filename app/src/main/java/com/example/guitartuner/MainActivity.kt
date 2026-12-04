@@ -21,22 +21,27 @@ import kotlin.math.sqrt
 
 class MainActivity : Activity() {
 
-    /** Струна: подпись на кнопке, название на экране, MIDI-номер ноты. */
-    private data class GString(val button: String, val name: String, val midi: Int)
+    /** Строй: название на кнопке и сдвиг относительно стандарта в полутонах. */
+    private data class Tuning(val title: String, val shift: Int)
 
-    // Стандартный строй E A D G B E (от 6-й к 1-й струне)
-    private val strings = listOf(
-        GString("6\nE", "E2", 40),
-        GString("5\nA", "A2", 45),
-        GString("4\nD", "D3", 50),
-        GString("3\nG", "G3", 55),
-        GString("2\nB", "B3", 59),
-        GString("1\ne", "E4", 64),
+    private val tunings = listOf(
+        Tuning("−½ тона", -1),
+        Tuning("Стандарт", 0),
+        Tuning("+½ тона", +1),
     )
+
+    // MIDI-номера стандартного строя E2 A2 D3 G3 B3 E4 (от 6-й к 1-й струне)
+    private val baseMidi = intArrayOf(40, 45, 50, 55, 59, 64)
+    private val noteNames = arrayOf("C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B")
+
+    private fun midiOf(stringIdx: Int) = baseMidi[stringIdx] + tunings[tuningIdx].shift
+    private fun nameOf(midi: Int) = noteNames[midi % 12] + (midi / 12 - 1)
 
     private lateinit var tuner: TunerView
     private lateinit var a4Label: TextView
     private val buttons = mutableListOf<TextView>()
+    private val tuningButtons = mutableListOf<TextView>()
+    private var tuningIdx = 1           // по умолчанию стандартный строй
 
     private var selected = -1          // -1 = автоопределение струны
     private var autoIndex = -1         // какую струну нашёл автоопределитель
@@ -61,6 +66,7 @@ class MainActivity : Activity() {
         val prefs = getPreferences(MODE_PRIVATE)
         a4 = prefs.getInt("a4", 440)
         selected = prefs.getInt("selected", -1)
+        tuningIdx = prefs.getInt("tuning", 1).coerceIn(0, tunings.size - 1)
 
         setContentView(buildUi())
         refreshButtons()
@@ -87,11 +93,25 @@ class MainActivity : Activity() {
         tuner = TunerView(this)
         root.addView(tuner, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // Ряд выбора струны
+        // Ряд выбора строя
+        val tuningRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(10))
+        }
+        tunings.forEachIndexed { i, t ->
+            val b = makeButton(t.title) { selectTuning(i) }
+            b.textSize = 15f
+            tuningButtons += b
+            tuningRow.addView(b, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+            })
+        }
+        root.addView(tuningRow)
+
+        // Ряд выбора струны (подписи ставит refreshButtons по текущему строю)
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val labels = listOf("Авто") + strings.map { it.button }
-        labels.forEachIndexed { i, text ->
-            val b = makeButton(text) { selectString(i - 1) }
+        for (i in 0..baseMidi.size) {
+            val b = makeButton("") { selectString(i - 1) }
             buttons += b
             row.addView(b, LinearLayout.LayoutParams(0, dp(64), 1f).apply {
                 setMargins(dp(3), 0, dp(3), 0)
@@ -142,6 +162,13 @@ class MainActivity : Activity() {
         refreshButtons()
     }
 
+    private fun selectTuning(index: Int) {
+        tuningIdx = index
+        autoIndex = -1
+        getPreferences(MODE_PRIVATE).edit().putInt("tuning", tuningIdx).apply()
+        refreshButtons()
+    }
+
     private fun changeA4(delta: Int) {
         a4 = (a4 + delta).coerceIn(430, 450)
         a4Label.text = "A4 = $a4 Гц"
@@ -149,8 +176,18 @@ class MainActivity : Activity() {
     }
 
     private fun refreshButtons() {
+        tuningButtons.forEachIndexed { i, b ->
+            val on = i == tuningIdx
+            (b.background as GradientDrawable).setColor(if (on) colBtnOn else colBtn)
+            b.setTextColor(if (on) colBg else Color.parseColor("#ECEFF3"))
+        }
         buttons.forEachIndexed { i, b ->
             val idx = i - 1
+            b.text = if (idx < 0) "Авто" else {
+                val note = noteNames[midiOf(idx) % 12]
+                // 1-ю (тонкую) струну пишем строчной: e, f, e♭
+                "${6 - idx}\n" + if (idx == 5) note.lowercase() else note
+            }
             val color = when {
                 idx == selected -> colBtnOn
                 selected == -1 && idx == autoIndex -> colBtnAuto
@@ -169,15 +206,15 @@ class MainActivity : Activity() {
 
     private fun onPitch(f: Float) {
         val idx = if (selected >= 0) selected else {
-            strings.indices.minBy { abs(centsBetween(f.toDouble(), noteFreq(strings[it].midi))) }
+            baseMidi.indices.minBy { abs(centsBetween(f.toDouble(), noteFreq(midiOf(it)))) }
         }
         if (selected == -1 && idx != autoIndex) {
             autoIndex = idx
             refreshButtons()
         }
-        val s = strings[idx]
-        val c = centsBetween(f.toDouble(), noteFreq(s.midi)).toFloat()
-        tuner.setReading(s.name, f, c)
+        val midi = midiOf(idx)
+        val c = centsBetween(f.toDouble(), noteFreq(midi)).toFloat()
+        tuner.setReading(nameOf(midi), f, c)
     }
 
     // ---------- Микрофон ----------
