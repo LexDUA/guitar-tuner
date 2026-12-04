@@ -72,7 +72,16 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(colBg)
-            setPadding(dp(12), dp(24), dp(12), dp(20))
+            setPadding(dp(12), dp(24), dp(12), dp(32))
+            // Отступы от системных панелей (статус-бар сверху, кнопки навигации снизу)
+            setOnApplyWindowInsetsListener { v, insets ->
+                @Suppress("DEPRECATION")
+                v.setPadding(
+                    dp(12), dp(24) + insets.systemWindowInsetTop,
+                    dp(12), dp(32) + insets.systemWindowInsetBottom
+                )
+                insets
+            }
         }
 
         tuner = TunerView(this)
